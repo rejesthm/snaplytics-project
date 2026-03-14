@@ -2,9 +2,9 @@
 // ─── Change this to your Django server IP/hostname ────────────────────────────
 // For Android emulator: use 10.0.2.2 instead of localhost
 // For physical device: use your machine's local IP e.g. 192.168.1.x:8000
-// export const API_BASE_URL = 'http://localhost:8000/api';
+export const API_BASE_URL = 'http://localhost:8000/api';
 // export const API_BASE_URL = "http://192.168.1.53:8000/api";
-export const API_BASE_URL = "http://10.0.2.2:8000/api";
+// export const API_BASE_URL = "http://10.0.2.2:8000/api";
 
 export const ENDPOINTS = {
     // Catalog

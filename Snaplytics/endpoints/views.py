@@ -98,6 +98,28 @@ class CustomerViewSet(viewsets.ModelViewSet):
         serializer = CustomerListSerializer(qs, many=True)
         return Response(serializer.data)
 
+    # ── extra read action: GET /api/customers/by-email/?email=xxx ─────────────
+    @action(detail=False, methods=["get"], url_path="by-email")
+    def by_email(self, request):
+        """
+        Returns a single customer by email (case-insensitive).
+        404 if not found. Used for kiosk email lookup and validation.
+        """
+        email = (request.query_params.get("email") or "").strip()
+        if not email:
+            return Response(
+                {"detail": "Email query parameter is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            customer = Customer.objects.annotate(
+                booking_count=Count("bookings", filter=VISIBLE_CUSTOMER_BOOKING_FILTER)
+            ).get(email__iexact=email)
+            serializer = CustomerListSerializer(customer)
+            return Response(serializer.data)
+        except Customer.DoesNotExist:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+
     # ── extra write action: POST /api/customers/bulk-delete/ ──────────────────
     @action(detail=False, methods=["post"], url_path="bulk-delete")
     def bulk_delete(self, request):
@@ -1802,12 +1824,9 @@ def customer_coupons(request, customer_id):
         c = cs.coupon
         if c.expires_at and c.expires_at < now:
             continue
-        if c.use_limit is not None:
-            used = CouponUsage.objects.filter(coupon=c).count()
-            if used >= c.use_limit:
-                continue
+        limit_per_user = c.use_limit if c.use_limit is not None else c.per_customer_limit
         customer_used = CouponUsage.objects.filter(coupon=c, customer=customer).count()
-        if customer_used >= c.per_customer_limit:
+        if customer_used >= limit_per_user:
             continue
 
         discount_preview = (

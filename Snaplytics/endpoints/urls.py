@@ -52,6 +52,8 @@ customer_booking_detail = CustomerBookingsViewSet.as_view(
 )
 
 urlpatterns = [
+    # ── coupons (must be before router so coupons/validate/ is not matched as coupons/<pk>/) ──
+    path("coupons/validate/", coupon_validate, name="coupon-validate"),
     path("", include(router.urls)),
     # ── auth ───────────────────────────────────────────────────────────────
     path("auth/login/", auth_login, name="auth-login"),
@@ -96,7 +98,6 @@ urlpatterns = [
         name="customer-renewal-prediction",
     ),
     # ── coupons ──────────────────────────────────────
-    path("coupons/validate/", coupon_validate, name="coupon-validate"),
     path(
         "customers/<int:customer_id>/coupons/",
         customer_coupons,

@@ -1,5 +1,5 @@
 // src/screens/CustomerFormModal.js
-import React, { useEffect, useState } from "react";
+import React, { createElement, useEffect, useState, useRef } from "react";
 import {
     View,
     Text,
@@ -13,18 +13,84 @@ import {
     TextInput,
 } from "react-native";
 import Icon from "../components/Icon";
+
+const DateTimePicker = Platform.OS !== "web"
+    ? require("@react-native-community/datetimepicker").default
+    : null;
 import { Button } from "../components/ui";
 import { colors, spacing, radii, shadow } from "../constants/theme";
 import { useScale } from "../hooks/useScale";
+
+// Solid email validation: RFC 5322–style format, length, structure
+function validateEmailFormat(email) {
+    const trimmed = (email || "").trim();
+    if (!trimmed) return "Email is required";
+    if (trimmed.length > 254) return "Email is too long";
+    // Local part + @ + domain with valid TLD (min 2 chars)
+    const re = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$/;
+    if (!re.test(trimmed)) return "Please enter a valid email address";
+    return null;
+}
+
+function formatDateForDisplay(dateStr) {
+    if (!dateStr) return "";
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return "";
+    return d.toISOString().slice(0, 10);
+}
+
+// Web: HTML5 date input provides native date picker. Matches other input size/height.
+function WebDatePicker({ value, onChange, minDate, isTablet, s, fs }) {
+    const minStr = minDate ? minDate.toISOString().slice(0, 10) : "";
+    const style = isTablet
+        ? {
+            width: "100%",
+            minHeight: 40,
+            borderWidth: "1.5px",
+            borderStyle: "solid",
+            borderColor: colors.border,
+            borderRadius: 8,
+            padding: "9px 12px",
+            fontSize: 14,
+            color: colors.foreground,
+            backgroundColor: "#fff",
+            cursor: "pointer",
+            boxSizing: "border-box",
+        }
+        : {
+            width: "100%",
+            minHeight: 52,
+            borderWidth: "2px",
+            borderStyle: "solid",
+            borderColor: colors.border,
+            borderRadius: s ? s(radii.lg) : 16,
+            padding: `${s ? s(spacing.lg) : 16}px ${s ? s(spacing.xl) : 20}px`,
+            fontSize: fs ? fs(15) : 15,
+            color: colors.foreground,
+            backgroundColor: "#fff",
+            cursor: "pointer",
+            boxSizing: "border-box",
+        };
+    return createElement("input", {
+        type: "date",
+        value: value || "",
+        min: minStr,
+        onChange: (e) => onChange(e.target.value),
+        style,
+    });
+}
+
 export default function CustomerFormModal({
     visible,
     onClose,
     onSubmit,
+    onCheckEmail,
     loading,
     requireSubmit = false,
     resetToken = 0,
 }) {
     const { s, fs, isTablet, W, H } = useScale();
+    const [step, setStep] = useState("email");
     const [form, setForm] = useState({
         fullName: "",
         email: "",
@@ -34,9 +100,28 @@ export default function CustomerFormModal({
     });
     const [errors, setErrors] = useState({});
     const [focused, setFocused] = useState("");
-    const canClose = !requireSubmit && !loading;
+    const [checkingEmail, setCheckingEmail] = useState(false);
+    const [showDatePicker, setShowDatePicker] = useState(false);
+    const canClose = !requireSubmit && !loading && !checkingEmail;
+
+    const prevVisibleRef = useRef(false);
+
+    const preferredDateValue = form.preferredDate ? new Date(form.preferredDate) : new Date();
+    const minDate = new Date();
+    minDate.setHours(0, 0, 0, 0);
+
+    function handleDateChange(evt, selectedDate) {
+        setShowDatePicker(Platform.OS === "ios");
+        if (selectedDate) {
+            const y = selectedDate.getFullYear();
+            const m = String(selectedDate.getMonth() + 1).padStart(2, "0");
+            const d = String(selectedDate.getDate()).padStart(2, "0");
+            set("preferredDate")(`${y}-${m}-${d}`);
+        }
+    }
 
     useEffect(() => {
+        setStep("email");
         setForm({
             fullName: "",
             email: "",
@@ -46,18 +131,74 @@ export default function CustomerFormModal({
         });
         setErrors({});
         setFocused("");
+        setCheckingEmail(false);
+        setShowDatePicker(false);
     }, [resetToken]);
+
+    useEffect(() => {
+        if (visible && !prevVisibleRef.current) {
+            setStep("email");
+            setForm({ fullName: "", email: "", contactNumber: "", preferredDate: "", consentGiven: false });
+            setErrors({});
+            setShowDatePicker(false);
+        }
+        prevVisibleRef.current = visible;
+    }, [visible]);
 
     const set = (field) => (value) => {
         setForm((prev) => ({ ...prev, [field]: value }));
         if (errors[field]) setErrors((prev) => ({ ...prev, [field]: null }));
     };
 
+    function validateEmailOnBlur() {
+        const msg = validateEmailFormat(form.email);
+        if (msg) setErrors((prev) => ({ ...prev, email: msg }));
+    }
+
+    function validateEmail() {
+        const msg = validateEmailFormat(form.email);
+        const e = msg ? { email: msg } : {};
+        setErrors(e);
+        return !msg;
+    }
+
+    async function handleEmailSubmit() {
+        if (!validateEmail() || !onCheckEmail) return;
+        setCheckingEmail(true);
+        setErrors({});
+        try {
+            const result = await onCheckEmail(form.email.trim().toLowerCase());
+            if (result?.found && result?.customer) {
+                const c = result.customer;
+                setForm({
+                    fullName: (c.name || "").trim(),
+                    email: (c.email || "").trim().toLowerCase(),
+                    contactNumber: (c.contactNo || "").trim(),
+                    preferredDate: "",
+                    consentGiven: !!(c.consent && String(c.consent).toLowerCase().includes("agree")),
+                });
+            } else {
+                setForm((prev) => ({
+                    ...prev,
+                    fullName: "",
+                    contactNumber: "",
+                    preferredDate: "",
+                    consentGiven: false,
+                }));
+            }
+            setStep("info");
+        } catch (_) {
+            setErrors({ email: "Could not check email. Please try again." });
+        } finally {
+            setCheckingEmail(false);
+        }
+    }
+
     function validate() {
         const e = {};
         if (!form.fullName.trim()) e.fullName = "Required";
-        if (!form.email.trim()) e.email = "Required";
-        else if (!/\S+@\S+\.\S+/.test(form.email)) e.email = "Invalid email";
+        const emailErr = validateEmailFormat(form.email);
+        if (emailErr) e.email = emailErr;
         if (!form.contactNumber.trim()) e.contactNumber = "Required";
         setErrors(e);
         return Object.keys(e).length === 0;
@@ -74,6 +215,7 @@ export default function CustomerFormModal({
         });
     }
 
+    const isValidEmail = !validateEmailFormat(form.email);
     const isValid = form.fullName && form.email && form.contactNumber;
 
     // ── TABLET: centered fixed dialog, no scroll ─────────────────────────────────
@@ -86,6 +228,7 @@ export default function CustomerFormModal({
             borderRadius: 8,
             paddingHorizontal: 12,
             paddingVertical: 9,
+            minHeight: 40,
             fontSize: 14,
             color: colors.foreground,
             backgroundColor: "#fff",
@@ -155,6 +298,59 @@ export default function CustomerFormModal({
 
                             {/* ── Body ── */}
                             <View style={{ padding: 20, gap: 12 }}>
+                                {step === "email" ? (
+                                    <>
+                                        <Text
+                                            style={{
+                                                fontSize: 12,
+                                                color: colors.mutedForeground,
+                                                marginBottom: 8,
+                                            }}
+                                            allowFontScaling={false}
+                                        >
+                                            Enter your email to continue
+                                        </Text>
+                                        <View>
+                                            <Text
+                                                style={{
+                                                    fontSize: 11,
+                                                    fontWeight: "600",
+                                                    color: colors.mutedForeground,
+                                                    marginBottom: 5,
+                                                    textTransform: "uppercase",
+                                                    letterSpacing: 0.4,
+                                                }}
+                                                allowFontScaling={false}
+                                            >
+                                                Email{" "}
+                                                <Text style={{ color: colors.error }}>*</Text>
+                                            </Text>
+                                            <TextInput
+                                                style={inp("email")}
+                                                value={form.email}
+                                                onChangeText={set("email")}
+                                                placeholder="example@email.com"
+                                                keyboardType="email-address"
+                                                autoCapitalize="none"
+                                                placeholderTextColor={colors.mutedForeground}
+                                                allowFontScaling={false}
+                                                onFocus={() => setFocused("email")}
+                                                onBlur={() => { setFocused(""); validateEmailOnBlur(); }}
+                                                editable={!checkingEmail}
+                                            />
+                                            {errors.email ? (
+                                                <Text style={{ fontSize: 10, color: colors.error, marginTop: 3 }}>{errors.email}</Text>
+                                            ) : null}
+                                        </View>
+                                        <View style={{ flexDirection: "row", gap: 10 }}>
+                                            {canClose ? (
+                                                <Button label="Cancel" variant="secondary" onPress={onClose} size="sm" style={{ flex: 1, height: 40, minHeight: 0 }} disabled={checkingEmail} />
+                                            ) : null}
+                                            <Button label="Continue" onPress={handleEmailSubmit} disabled={!isValidEmail || checkingEmail} size="sm" loading={checkingEmail} style={{ flex: canClose ? 1 : 2, height: 40, minHeight: 0 }} />
+                                        </View>
+                                    </>
+                                ) : (
+                                    <>
                                 {/* Row 1: Full Name + Email */}
                                 <View style={{ flexDirection: "row", gap: 12 }}>
                                     <View style={{ flex: 1 }}>
@@ -232,7 +428,7 @@ export default function CustomerFormModal({
                                             }
                                             allowFontScaling={false}
                                             onFocus={() => setFocused("email")}
-                                            onBlur={() => setFocused("")}
+                                            onBlur={() => { setFocused(""); validateEmailOnBlur(); }}
                                         />
                                         {errors.email ? (
                                             <Text
@@ -310,18 +506,50 @@ export default function CustomerFormModal({
                                         >
                                             Preferred Date (optional)
                                         </Text>
-                                        <TextInput
-                                            style={inp("date")}
-                                            value={form.preferredDate}
-                                            onChangeText={set("preferredDate")}
-                                            placeholder="YYYY-MM-DD"
-                                            placeholderTextColor={
-                                                colors.mutedForeground
-                                            }
-                                            allowFontScaling={false}
-                                            onFocus={() => setFocused("date")}
-                                            onBlur={() => setFocused("")}
-                                        />
+                                        {DateTimePicker ? (
+                                            <>
+                                                <TouchableOpacity
+                                                    onPress={() => setShowDatePicker(true)}
+                                                    style={[inp("date"), { justifyContent: "center" }]}
+                                                >
+                                                    <Text
+                                                        style={{
+                                                            fontSize: 14,
+                                                            color: form.preferredDate ? colors.foreground : colors.mutedForeground,
+                                                        }}
+                                                        allowFontScaling={false}
+                                                    >
+                                                        {form.preferredDate ? formatDateForDisplay(form.preferredDate) : "Select date"}
+                                                    </Text>
+                                                </TouchableOpacity>
+                                                {showDatePicker && (
+                                                    <View style={{ marginTop: 4 }}>
+                                                        <DateTimePicker
+                                                            value={preferredDateValue}
+                                                            mode="date"
+                                                            display={Platform.OS === "ios" ? "spinner" : "default"}
+                                                            minimumDate={minDate}
+                                                            onChange={handleDateChange}
+                                                        />
+                                                        {Platform.OS === "ios" && (
+                                                            <TouchableOpacity
+                                                                onPress={() => setShowDatePicker(false)}
+                                                                style={{ marginTop: 8, paddingVertical: 8, alignItems: "center", backgroundColor: colors.accent, borderRadius: 8 }}
+                                                            >
+                                                                <Text style={{ color: "#fff", fontWeight: "600", fontSize: 14 }} allowFontScaling={false}>Done</Text>
+                                                            </TouchableOpacity>
+                                                        )}
+                                                    </View>
+                                                )}
+                                            </>
+                                        ) : (
+                                            <WebDatePicker
+                                                value={form.preferredDate}
+                                                onChange={(v) => set("preferredDate")(v)}
+                                                minDate={minDate}
+                                                isTablet={true}
+                                            />
+                                        )}
                                     </View>
                                 </View>
 
@@ -366,6 +594,17 @@ export default function CustomerFormModal({
 
                                 {/* Actions */}
                                 <View style={{ flexDirection: "row", gap: 10 }}>
+                                    <TouchableOpacity
+                                        onPress={() => setStep("email")}
+                                        style={{
+                                            paddingVertical: 10,
+                                            paddingHorizontal: 12,
+                                            alignItems: "center",
+                                            justifyContent: "center",
+                                        }}
+                                    >
+                                        <Text style={{ fontSize: 13, color: colors.mutedForeground }} allowFontScaling={false}>Back</Text>
+                                    </TouchableOpacity>
                                     {canClose ? (
                                         <Button
                                             label="Cancel"
@@ -393,6 +632,8 @@ export default function CustomerFormModal({
                                         }}
                                     />
                                 </View>
+                                    </>
+                                )}
                             </View>
                         </View>
                     </Pressable>
@@ -474,6 +715,35 @@ export default function CustomerFormModal({
                         showsVerticalScrollIndicator={false}
                         keyboardShouldPersistTaps="handled"
                     >
+                        {step === "email" ? (
+                            <>
+                                <Text style={{ fontSize: fs(14), color: colors.mutedForeground, marginBottom: s(spacing.lg) }} allowFontScaling={false}>
+                                    Enter your email to continue
+                                </Text>
+                                <PhoneField label="Email Address" required error={errors.email} s={s} fs={fs}>
+                                    <PhoneInput
+                                        value={form.email}
+                                        onChangeText={set("email")}
+                                        onBlur={validateEmailOnBlur}
+                                        placeholder="example@email.com"
+                                        keyboardType="email-address"
+                                        autoCapitalize="none"
+                                        s={s}
+                                        fs={fs}
+                                    />
+                                </PhoneField>
+                                <View style={{ flexDirection: "row", gap: s(spacing.lg), marginTop: s(spacing.lg) }}>
+                                    {canClose ? (
+                                        <Button label="Cancel" variant="secondary" onPress={onClose} size="sm" style={{ flex: 1 }} disabled={checkingEmail} />
+                                    ) : null}
+                                    <Button label="Continue" onPress={handleEmailSubmit} disabled={!isValidEmail || checkingEmail} size="sm" loading={checkingEmail} style={{ flex: canClose ? 1 : 2 }} />
+                                </View>
+                            </>
+                        ) : (
+                            <>
+                        <TouchableOpacity onPress={() => setStep("email")} style={{ marginBottom: s(spacing.lg) }}>
+                            <Text style={{ fontSize: fs(13), color: colors.mutedForeground }} allowFontScaling={false}>← Back</Text>
+                        </TouchableOpacity>
                         <PhoneField
                             label="Full Name"
                             required
@@ -500,6 +770,7 @@ export default function CustomerFormModal({
                             <PhoneInput
                                 value={form.email}
                                 onChangeText={set("email")}
+                                onBlur={validateEmailOnBlur}
                                 placeholder="example@email.com"
                                 keyboardType="email-address"
                                 autoCapitalize="none"
@@ -528,13 +799,61 @@ export default function CustomerFormModal({
                             s={s}
                             fs={fs}
                         >
-                            <PhoneInput
-                                value={form.preferredDate}
-                                onChangeText={set("preferredDate")}
-                                placeholder="YYYY-MM-DD"
-                                s={s}
-                                fs={fs}
-                            />
+                            {DateTimePicker ? (
+                                <>
+                                    <TouchableOpacity
+                                        onPress={() => setShowDatePicker(true)}
+                                        style={{
+                                            borderWidth: 2,
+                                            borderColor: colors.border,
+                                            borderRadius: s(radii.lg),
+                                            paddingHorizontal: s(spacing.xl),
+                                            paddingVertical: s(spacing.lg),
+                                            minHeight: 52,
+                                            justifyContent: "center",
+                                            backgroundColor: "#fff",
+                                        }}
+                                    >
+                                        <Text
+                                            style={{
+                                                fontSize: fs(15),
+                                                color: form.preferredDate ? colors.foreground : colors.mutedForeground,
+                                            }}
+                                            allowFontScaling={false}
+                                        >
+                                            {form.preferredDate ? formatDateForDisplay(form.preferredDate) : "Select date"}
+                                        </Text>
+                                    </TouchableOpacity>
+                                    {showDatePicker && (
+                                        <View style={{ marginTop: s(spacing.sm) }}>
+                                            <DateTimePicker
+                                                value={preferredDateValue}
+                                                mode="date"
+                                                display={Platform.OS === "ios" ? "spinner" : "default"}
+                                                minimumDate={minDate}
+                                                onChange={handleDateChange}
+                                            />
+                                            {Platform.OS === "ios" && (
+                                                <TouchableOpacity
+                                                    onPress={() => setShowDatePicker(false)}
+                                                    style={{ marginTop: s(spacing.md), paddingVertical: s(spacing.md), alignItems: "center", backgroundColor: colors.accent, borderRadius: s(radii.lg) }}
+                                                >
+                                                    <Text style={{ color: "#fff", fontWeight: "600", fontSize: fs(14) }} allowFontScaling={false}>Done</Text>
+                                                </TouchableOpacity>
+                                            )}
+                                        </View>
+                                    )}
+                                </>
+                            ) : (
+                                <WebDatePicker
+                                    value={form.preferredDate}
+                                    onChange={(v) => set("preferredDate")(v)}
+                                    minDate={minDate}
+                                    isTablet={false}
+                                    s={s}
+                                    fs={fs}
+                                />
+                            )}
                         </PhoneField>
                         <View
                             style={{
@@ -599,6 +918,8 @@ export default function CustomerFormModal({
                                 style={{ flex: canClose ? 1 : 2 }}
                             />
                         </View>
+                            </>
+                        )}
                     </ScrollView>
                 </View>
             </KeyboardAvoidingView>
@@ -638,7 +959,7 @@ function PhoneField({ label, required, error, children, s, fs }) {
     );
 }
 
-function PhoneInput({ s, fs, ...rest }) {
+function PhoneInput({ s, fs, onFocus, onBlur, ...rest }) {
     const [focused, setFocused] = useState(false);
     return (
         <TextInput
@@ -648,12 +969,13 @@ function PhoneInput({ s, fs, ...rest }) {
                 borderRadius: s(radii.lg),
                 paddingHorizontal: s(spacing.xl),
                 paddingVertical: s(spacing.lg),
+                minHeight: 52,
                 fontSize: fs(15),
                 color: colors.foreground,
                 backgroundColor: "#fff",
             }}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
+            onFocus={(e) => { setFocused(true); onFocus?.(e); }}
+            onBlur={(e) => { setFocused(false); onBlur?.(e); }}
             placeholderTextColor={colors.mutedForeground}
             allowFontScaling={false}
             {...rest}

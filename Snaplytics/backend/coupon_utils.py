@@ -1,9 +1,10 @@
 """
 Shared coupon validation and discount calculation logic.
+Coupons are accessible to all users; receiving the coupon email is not required.
 """
 from django.utils import timezone
 
-from backend.models import Coupon, CouponSent, CouponUsage, Customer
+from backend.models import Coupon, CouponUsage, Customer
 
 
 def compute_coupon_discount(coupon, subtotal):
@@ -33,25 +34,16 @@ def validate_coupon_for_customer(code, customer_id, subtotal):
     if coupon.expires_at and coupon.expires_at < timezone.now():
         return False, 0.0, coupon, "Coupon has expired"
 
-    # Check customer was sent this coupon
     try:
         customer = Customer.objects.get(pk=customer_id)
     except Customer.DoesNotExist:
         return False, 0.0, coupon, "Customer not found"
 
-    if not CouponSent.objects.filter(coupon=coupon, customer=customer).exists():
-        return False, 0.0, coupon, "This coupon was not sent to you"
-
-    # Global use limit
-    if coupon.use_limit is not None:
-        used_count = CouponUsage.objects.filter(coupon=coupon).count()
-        if used_count >= coupon.use_limit:
-            return False, 0.0, coupon, "Coupon use limit reached"
-
-    # Per-customer limit
+    # Per-user limit (by email): use_limit is the max times each customer can use this coupon
+    limit_per_user = coupon.use_limit if coupon.use_limit is not None else coupon.per_customer_limit
     customer_used = CouponUsage.objects.filter(coupon=coupon, customer=customer).count()
-    if customer_used >= coupon.per_customer_limit:
-        return False, 0.0, coupon, "You have already used this coupon"
+    if customer_used >= limit_per_user:
+        return False, 0.0, coupon, "You have reached the limit for this coupon"
 
     discount_amount = compute_coupon_discount(coupon, subtotal)
     return True, discount_amount, coupon, None

@@ -451,6 +451,10 @@ export default function KioskApp() {
                 visible={state.showCustomerForm}
                 onClose={() => update({ showCustomerForm: false })}
                 onSubmit={handleCustomerFormSubmit}
+                onCheckEmail={async (email) => {
+                    const customer = await findCustomerByEmail(email);
+                    return { found: !!customer, customer: customer || null };
+                }}
                 loading={state.loadingCustomerCheck}
                 requireSubmit={!state.customerInfo}
                 resetToken={state.formResetToken}
@@ -464,8 +468,8 @@ export default function KioskApp() {
                 selectedPackage={state.selectedPackage}
                 selectedAddons={state.selectedAddons}
                 customerInfo={state.customerInfo}
+                customerId={state.customerId}
                 loading={state.submitting}
-                availableCoupons={state.availableCoupons}
                 selectedCoupon={state.selectedCoupon}
                 couponDiscount={state.couponDiscount}
                 subtotal={calcTotal()}

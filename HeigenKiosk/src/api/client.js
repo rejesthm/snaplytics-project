@@ -151,10 +151,9 @@ export async function fetchPopularAddons(categoryName) {
 // Customers
 export async function findCustomerByEmail(email) {
   try {
-    // /customers/all/ is unpaginated by design in your CustomerViewSet
-    const all = await apiRequest('/customers/all/');
-    const list = Array.isArray(all) ? all : (all.results || []);
-    return list.find((c) => c.email && c.email.toLowerCase() === email.toLowerCase()) || null;
+    const trimmed = (email || '').trim().toLowerCase();
+    if (!trimmed) return null;
+    return await apiRequest(`/customers/by-email/?email=${encodeURIComponent(trimmed)}`);
   } catch (_) {
     return null;
   }
@@ -239,4 +238,16 @@ export async function fetchCustomerCoupons(customerId) {
   } catch (_) {
     return [];
   }
+}
+
+export async function validateCoupon(code, customerId, subtotal) {
+  const res = await apiRequest('/coupons/validate/', {
+    method: 'POST',
+    body: JSON.stringify({
+      code: (code || '').trim(),
+      customer_id: customerId,
+      subtotal: Number(subtotal) || 0,
+    }),
+  });
+  return res;
 }

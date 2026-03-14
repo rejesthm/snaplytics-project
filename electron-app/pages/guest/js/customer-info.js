@@ -32,15 +32,15 @@
     }
 
     async function findCustomerByEmail(email) {
-        const all = await apiRequest("/customers/all/");
-        const list = Array.isArray(all) ? all : all?.results || [];
-        return (
-            list.find(
-                (c) =>
-                    c.email &&
-                    String(c.email).toLowerCase() === String(email).toLowerCase(),
-            ) || null
-        );
+        try {
+            const trimmed = (email || "").trim().toLowerCase();
+            if (!trimmed) return null;
+            return await apiRequest(
+                `/customers/by-email/?email=${encodeURIComponent(trimmed)}`
+            );
+        } catch (_) {
+            return null;
+        }
     }
 
     async function upsertCustomer(payload) {

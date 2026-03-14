@@ -138,7 +138,7 @@ Update `refreshRecommender()` in `shared_package_data.js` to hit that instead.
 | GET | `/api/addons/` | All add-ons |
 | GET | `/api/bookings/` | Booking counts for popularity |
 | GET | `/api/bookings/?status=Pending,Ongoing` | Admin queue |
-| GET | `/api/customers/all/` | Find customer by email |
+| GET | `/api/customers/by-email/?email=xxx` | Get single customer by email (404 if not found) |
 | POST | `/api/customers/` | Create new customer |
 | POST | `/api/customers/{id}/bookings/` | Submit booking as Pending |
 | PATCH | `/api/bookings/{id}/status/` | Update booking status |

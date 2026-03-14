@@ -1,17 +1,20 @@
 // src/screens/BookingSummaryModal.js
-import React from "react";
+import React, { useState } from "react";
 import {
     View,
     Text,
+    TextInput,
     ScrollView,
     TouchableOpacity,
     Modal,
     Pressable,
+    ActivityIndicator,
 } from "react-native";
 import Icon from "../components/Icon";
 import { Button } from "../components/ui";
 import { colors, spacing, radii, shadow } from "../constants/theme";
 import { useScale } from "../hooks/useScale";
+import { validateCoupon } from "../api/client";
 
 function computeCouponDiscount(coupon, subtotal) {
     if (!coupon) return 0;
@@ -34,8 +37,8 @@ export default function BookingSummaryModal({
     selectedPackage,
     selectedAddons,
     customerInfo,
+    customerId,
     loading,
-    availableCoupons = [],
     selectedCoupon,
     couponDiscount = 0,
     subtotal = 0,
@@ -43,6 +46,37 @@ export default function BookingSummaryModal({
     onRemoveCoupon,
 }) {
     const { s, fs, isTablet, W } = useScale();
+    const [couponCodeInput, setCouponCodeInput] = useState("");
+    const [couponError, setCouponError] = useState("");
+    const [validating, setValidating] = useState(false);
+
+    async function handleApplyCoupon() {
+        const code = (couponCodeInput || "").trim();
+        if (!code) {
+            setCouponError("Enter a coupon code");
+            return;
+        }
+        if (!customerId) {
+            setCouponError("Customer must be identified to use a coupon");
+            return;
+        }
+        setCouponError("");
+        setValidating(true);
+        try {
+            const res = await validateCoupon(code, customerId, subtotal || 0);
+            if (res.valid && res.coupon_id != null) {
+                onSelectCoupon?.({ id: res.coupon_id, code }, res.discount_amount ?? 0);
+                setCouponCodeInput("");
+            } else {
+                setCouponError(res.error || "Invalid coupon");
+            }
+        } catch (err) {
+            setCouponError(err.message || "Could not validate coupon");
+        } finally {
+            setValidating(false);
+        }
+    }
+
     if (!selectedPackage || !customerInfo) return null;
 
     const pkgPrice = Number(
@@ -329,7 +363,7 @@ export default function BookingSummaryModal({
                                             ))}
                                         </>
                                     )}
-                                    {availableCoupons.length > 0 && (
+                                    {customerId != null && (
                                         <>
                                             <View
                                                 style={{
@@ -374,30 +408,45 @@ export default function BookingSummaryModal({
                                                 </View>
                                             ) : (
                                                 <View style={{ gap: 4 }}>
-                                                    {availableCoupons.map((c) => {
-                                                        const disc = computeCouponDiscount(c, subtotalVal);
-                                                        return (
-                                                            <TouchableOpacity
-                                                                key={c.id}
-                                                                onPress={() => onSelectCoupon?.(c, disc)}
-                                                                style={{
-                                                                    flexDirection: "row",
-                                                                    justifyContent: "space-between",
-                                                                    padding: 8,
-                                                                    borderRadius: 8,
-                                                                    borderWidth: 1,
-                                                                    borderColor: colors.border,
-                                                                }}
-                                                            >
-                                                                <Text style={{ fontSize: 12, fontWeight: "500" }} allowFontScaling={false}>
-                                                                    {c.code}
-                                                                </Text>
-                                                                <Text style={{ fontSize: 11, color: colors.mutedForeground }} allowFontScaling={false}>
-                                                                    {c.discount_preview}
-                                                                </Text>
-                                                            </TouchableOpacity>
-                                                        );
-                                                    })}
+                                                    <View style={{ flexDirection: "row", gap: 8 }}>
+                                                        <TextInput
+                                                            value={couponCodeInput}
+                                                            onChangeText={(t) => { setCouponCodeInput(t); setCouponError(""); }}
+                                                            placeholder="Enter coupon code"
+                                                            placeholderTextColor={colors.mutedForeground}
+                                                            style={{
+                                                                flex: 1,
+                                                                fontSize: 12,
+                                                                paddingHorizontal: 10,
+                                                                paddingVertical: 8,
+                                                                borderWidth: 1,
+                                                                borderColor: colors.border,
+                                                                borderRadius: 8,
+                                                                backgroundColor: colors.background,
+                                                            }}
+                                                            editable={!validating}
+                                                        />
+                                                        <TouchableOpacity
+                                                            onPress={handleApplyCoupon}
+                                                            disabled={validating}
+                                                            style={{
+                                                                paddingHorizontal: 12,
+                                                                paddingVertical: 8,
+                                                                backgroundColor: colors.accent,
+                                                                borderRadius: 8,
+                                                                justifyContent: "center",
+                                                            }}
+                                                        >
+                                                            {validating ? (
+                                                                <ActivityIndicator size="small" color="#fff" />
+                                                            ) : (
+                                                                <Text style={{ fontSize: 12, fontWeight: "600", color: "#fff" }} allowFontScaling={false}>Apply</Text>
+                                                            )}
+                                                        </TouchableOpacity>
+                                                    </View>
+                                                    {couponError ? (
+                                                        <Text style={{ fontSize: 11, color: colors.error }} allowFontScaling={false}>{couponError}</Text>
+                                                    ) : null}
                                                 </View>
                                             )}
                                         </>
@@ -764,7 +813,7 @@ export default function BookingSummaryModal({
                                             ))}
                                         </>
                                     )}
-                                    {availableCoupons.length > 0 && (
+                                    {customerId != null && (
                                         <>
                                             <View
                                                 style={{
@@ -811,30 +860,45 @@ export default function BookingSummaryModal({
                                                 </View>
                                             ) : (
                                                 <View style={{ gap: s(spacing.sm), marginBottom: s(spacing.md) }}>
-                                                    {availableCoupons.map((c) => {
-                                                        const disc = computeCouponDiscount(c, subtotalVal);
-                                                        return (
-                                                            <TouchableOpacity
-                                                                key={c.id}
-                                                                onPress={() => onSelectCoupon?.(c, disc)}
-                                                                style={{
-                                                                    flexDirection: "row",
-                                                                    justifyContent: "space-between",
-                                                                    padding: s(spacing.md),
-                                                                    borderRadius: s(radii.lg),
-                                                                    borderWidth: 1,
-                                                                    borderColor: colors.border,
-                                                                }}
-                                                            >
-                                                                <Text style={{ fontSize: fs(14), fontWeight: "500" }} allowFontScaling={false}>
-                                                                    {c.code}
-                                                                </Text>
-                                                                <Text style={{ fontSize: fs(12), color: colors.mutedForeground }} allowFontScaling={false}>
-                                                                    {c.discount_preview}
-                                                                </Text>
-                                                            </TouchableOpacity>
-                                                        );
-                                                    })}
+                                                    <View style={{ flexDirection: "row", gap: s(spacing.sm) }}>
+                                                        <TextInput
+                                                            value={couponCodeInput}
+                                                            onChangeText={(t) => { setCouponCodeInput(t); setCouponError(""); }}
+                                                            placeholder="Enter coupon code"
+                                                            placeholderTextColor={colors.mutedForeground}
+                                                            style={{
+                                                                flex: 1,
+                                                                fontSize: fs(14),
+                                                                paddingHorizontal: s(spacing.md),
+                                                                paddingVertical: s(spacing.md),
+                                                                borderWidth: 1,
+                                                                borderColor: colors.border,
+                                                                borderRadius: s(radii.lg),
+                                                                backgroundColor: colors.background,
+                                                            }}
+                                                            editable={!validating}
+                                                        />
+                                                        <TouchableOpacity
+                                                            onPress={handleApplyCoupon}
+                                                            disabled={validating}
+                                                            style={{
+                                                                paddingHorizontal: s(spacing.lg),
+                                                                paddingVertical: s(spacing.md),
+                                                                backgroundColor: colors.accent,
+                                                                borderRadius: s(radii.lg),
+                                                                justifyContent: "center",
+                                                            }}
+                                                        >
+                                                            {validating ? (
+                                                                <ActivityIndicator size="small" color="#fff" />
+                                                            ) : (
+                                                                <Text style={{ fontSize: fs(14), fontWeight: "600", color: "#fff" }} allowFontScaling={false}>Apply</Text>
+                                                            )}
+                                                        </TouchableOpacity>
+                                                    </View>
+                                                    {couponError ? (
+                                                        <Text style={{ fontSize: fs(12), color: colors.error }} allowFontScaling={false}>{couponError}</Text>
+                                                    ) : null}
                                                 </View>
                                             )}
                                         </>
